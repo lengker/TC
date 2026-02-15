@@ -1,59 +1,116 @@
-# MemSAM
-[**MemSAM: Taming Segment Anything Model for Echocardiography Video Segmentation**](https://openaccess.thecvf.com/content/CVPR2024/papers/Deng_MemSAM_Taming_Segment_Anything_Model_for_Echocardiography_Video_Segmentation_CVPR_2024_paper.pdf), CVPR 2024, _Oral_
+# SAM - Segment Anything Model
 
-Xiaolong Deng^, [Huisi Wu*](https://csse.szu.edu.cn/staff/~hswu/), [Runhao Zeng](https://zengrunhao.com/), [Jing Qin](https://research.polyu.edu.hk/en/persons/jing-qin)
+基于 [Segment Anything Model (SAM)](https://github.com/facebookresearch/segment-anything) 的部署和使用框架。
 
-[[Paper]](https://openaccess.thecvf.com/content/CVPR2024/papers/Deng_MemSAM_Taming_Segment_Anything_Model_for_Echocardiography_Video_Segmentation_CVPR_2024_paper.pdf) [[Video]](https://www.youtube.com/watch?v=N2usOkkNHQs) [[Project]](https://github.com/dengxl0520/MemSAM)
-<!-- ![MemSAM Design](/assets/framework.jpg) -->
+本项目提供了SAM模型的基础部署和使用代码，您可以根据自己的数据集和需求进行修改。
 
-<div align=center>
-<img src="/assets/framework.jpg" width="600" alt="MemSAM Design" />
-</div>
+## 安装
 
-<!-- The code will be uploaded later. -->
-
-## Installation
-```
-conda create --name memsam python=3.10
-conda activate memsam
+```bash
+conda create --name sam python=3.10
+conda activate sam
 pip install torch torchvision --index-url https://download.pytorch.org/whl/cu118
-pip install requirements.txt
+pip install -r requirements.txt
 ```
 
-## Usage
-### prepare dataset
-First, download the dataset from:
-- [CAMUS](https://www.creatis.insa-lyon.fr/Challenge/camus/index.html)
-- [EchoNet-Dynamic](https://echonet.github.io/dynamic/index.html)
-  
-Then process the dataset according to `utils/preprocess_echonet.py` and `utils/preprocess_camus.py`, for example:
+## 下载预训练模型
+
+下载 SAM 预训练模型：
+- [ViT-B SAM model](https://dl.fbaipublicfiles.com/segment_anything/sam_vit_b_01ec64.pth)
+
+将模型放置在 `checkpoints/` 目录下。
+
+## 数据集准备
+
+### 数据集结构
+
+准备您的数据集，建议结构如下：
 
 ```
-# CAMUS
-python utils/preprocess_camus.py -i /data/dengxiaolong/CAMUS_public/database_nifti -o /data/dengxiaolong/memsam/CAMUS_public
-
-# EchoNet-Dynamic
-python utils/preprocess_echonet.py -i /data/dengxiaolong/EchoNet-Dynamic -o /data/dengxiaolong/memsam/EchoNet
+dataset/
+    train.txt          # 训练集图像文件名列表
+    val.txt            # 验证集图像文件名列表
+    test.txt           # 测试集图像文件名列表
+    images/
+        train/
+            img1.png
+            img2.png
+            ...
+        val/
+            ...
+        test/
+            ...
+    masks/
+        train/
+            img1.png   # 对应的mask
+            img2.png
+            ...
+        val/
+            ...
+        test/
+            ...
 ```
 
-### pretrain checkpoint download
-[ViT-B SAM model](https://dl.fbaipublicfiles.com/segment_anything/sam_vit_b_01ec64.pth)
+### 修改数据集加载
 
-### train and test
-Use `train_video.py` and `test_video.py` to train and test separately.
+根据您的数据集结构，修改 `utils/dataset.py` 中的 `SAMDataset` 类。
 
-## Acknowledgement
-The work is based on [SAM](https://github.com/facebookresearch/segment-anything), [SAMUS](https://github.com/xianlin7/SAMUS) and [XMem](https://github.com/hkchengrex/XMem). Thanks for the open source contributions to these efforts!
+## 配置
 
-## Citation
-if you find our work useful, please cite our paper, thank you!
+修改 `utils/config.py` 中的配置参数，包括：
+- 数据集路径 (`data_path`)
+- 模型保存路径 (`save_path`)
+- 训练参数（batch_size, learning_rate, epochs等）
+
+## 训练
+
+```bash
+python train.py \
+    --modelname SAM \
+    --task default \
+    --sam_ckpt checkpoints/sam_vit_b_01ec64.pth \
+    --batch_size 1 \
+    --n_gpu 1 \
+    --base_lr 0.0001 \
+    --encoder_input_size 1024 \
+    --low_image_size 256 \
+    --point_numbers 1 \
+    --keep_log
 ```
-@InProceedings{Deng_2024_CVPR,
-    author    = {Deng, Xiaolong and Wu, Huisi and Zeng, Runhao and Qin, Jing},
-    title     = {MemSAM: Taming Segment Anything Model for Echocardiography Video Segmentation},
-    booktitle = {Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR)},
-    month     = {June},
-    year      = {2024},
-    pages     = {9622-9631}
-}
+
+## 测试
+
+编辑 `test.py`，修改模型路径和配置，然后运行：
+
+```bash
+python test.py
 ```
+
+## 项目结构
+
+```
+SAM/
+├── models/
+│   ├── segment_anything/     # SAM模型核心代码
+│   └── model_dict.py          # 模型加载
+├── utils/
+│   ├── config.py              # 配置文件
+│   ├── dataset.py             # 数据集加载（需根据您的数据集修改）
+│   ├── evaluate.py            # 评估函数
+│   ├── generate_prompts.py    # 提示生成
+│   ├── loss_functions/        # 损失函数
+│   └── metrics.py             # 评估指标
+├── train.py                   # 训练脚本
+├── test.py                    # 测试脚本
+└── README.md
+```
+
+## 自定义使用
+
+1. **修改数据集加载**：编辑 `utils/dataset.py` 中的 `SAMDataset` 类，适配您的数据集格式
+2. **修改配置**：编辑 `utils/config.py`，设置您的数据集路径和训练参数
+3. **修改评估**：如需要，可以修改 `utils/evaluate.py` 中的评估函数
+
+## 致谢
+
+本项目基于 [SAM](https://github.com/facebookresearch/segment-anything)。感谢开源贡献！

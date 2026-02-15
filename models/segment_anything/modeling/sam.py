@@ -141,6 +141,7 @@ class Sam(nn.Module):
         imgs: torch.Tensor,
         pt: Tuple[torch.Tensor, torch.Tensor],
         bbox: torch.Tensor=None, # b 4
+        return_features: bool = False,  # Whether to return image embeddings
     ) -> torch.Tensor:
         imge= self.image_encoder(imgs)
         se, de = self.prompt_encoder(
@@ -157,6 +158,8 @@ class Sam(nn.Module):
         )
         masks = F.interpolate(low_res_masks, (self.image_encoder.img_size, self.image_encoder.img_size), mode="bilinear", align_corners=False)
         outputs = {"low_res_logits": low_res_masks, "masks": low_res_masks}
+        if return_features:
+            outputs["image_embeddings"] = imge  # (B, C, H, W) image encoder features
         return outputs
 
     def postprocess_masks(

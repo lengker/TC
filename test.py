@@ -2,13 +2,9 @@ from ast import arg
 import os
 # os.environ["CUDA_VISIBLE_DEVICES"] = '0'
 import argparse
-from pickle import FALSE, TRUE
-from statistics import mode
-from tkinter import image_names
 import torch
 import torchvision
 from torch import nn
-from torch.autograd import Variable
 from torch.utils.data import DataLoader
 import torch.optim as optim
 import numpy as np
@@ -17,14 +13,10 @@ from torch.utils.tensorboard import SummaryWriter
 import time
 import random
 from utils.config import get_config
-from utils.evaluation import get_eval
-from importlib import import_module
+from utils.evaluate import get_eval
 
-from torch.nn.modules.loss import CrossEntropyLoss
-from monai.losses import DiceCELoss
-from einops import rearrange
 from models.model_dict import get_model
-from utils.data_us import EchoVideoDataset, JointTransform3D, EchoDataset
+from utils.dataset import SAMDataset, JointTransform2D
 from utils.loss_functions.sam_loss import get_criterion
 from utils.generate_prompts import get_click_prompt
 from easydict import EasyDict
@@ -32,30 +24,26 @@ from easydict import EasyDict
 
 args = EasyDict(base_lr=0.0005,
             batch_size=1,
-            encoder_input_size=256,
+            encoder_input_size=1024,
             keep_log=False,
             low_image_size=256,
-            modelname='MemSAM',
+            modelname='SAM',
             n_gpu=1,
             sam_ckpt='checkpoints/sam_vit_b_01ec64.pth',
-            task='CAMUS_Video_Full',
+            task='default',
             vit_name='vit_b',
-            enable_memory=True,
             disable_point_prompt=False,
-            point_numbers_prompt=True,
             point_numbers=1,
-            reinforce=True,
-            compute_ef=True)
+)
 
 opt = get_config(args.task)  # please configure your hyper-parameter
-opt.load_path = 'checkpoints/CAMUS_full/your_checkpoint.pth'
+opt.load_path = 'checkpoints/your_checkpoint.pth'
 print("task", args.task, "checkpoints:", opt.load_path)
 opt.mode = "test"
 #opt.classes=2
-opt.semi = False
 opt.visual = True
 #opt.eval_mode = "patient"
-opt.modelname = 'MemSAM'
+opt.modelname = 'SAM'
 device = torch.device(opt.device)
 
 # ==================================================set random seed==================================================
@@ -72,8 +60,9 @@ torch.backends.cudnn.benchmark = False
 
 opt.batch_size = args.batch_size * args.n_gpu
 
-tf_val = JointTransform3D(img_size=args.encoder_input_size, low_img_size=args.low_image_size, ori_size=opt.img_size, crop=opt.crop, p_flip=0, color_jitter_params=None, long_mask=True)
-test_dataset = EchoVideoDataset(opt.data_path, opt.test_split,  tf_val, img_size=args.encoder_input_size, frame_length=10,disable_point_prompt=args.disable_point_prompt, point_numbers=args.point_numbers)  # return image, mask, and filename
+tf_val = JointTransform2D(img_size=args.encoder_input_size, crop=opt.crop, p_flip=0, color_jitter_params=None, long_mask=True)
+test_dataset = SAMDataset(opt.data_path, opt.test_split, tf_val, img_size=args.encoder_input_size,
+                          prompt='click' if not args.disable_point_prompt else None, class_id=1)
 testloader = DataLoader(test_dataset, batch_size=opt.batch_size, shuffle=False, num_workers=0, pin_memory=True)
 
 model = get_model(args.modelname, args=args, opt=opt)
@@ -98,8 +87,8 @@ criterion = get_criterion(modelname=args.modelname, opt=opt)
 
 # pytorch_total_params = sum(p.numel() for p in model.parameters() if p.requires_grad)
 # print("Total_params: {}".format(pytorch_total_params))
-input = torch.randn(1, 1, 3, args.encoder_input_size, args.encoder_input_size).cuda()
-points = (torch.tensor([[[[1, 2]]]]).float().cuda(), torch.tensor([[1]]).float().cuda())
+input = torch.randn(1, 3, args.encoder_input_size, args.encoder_input_size).cuda()
+points = (torch.tensor([[[1, 2]]]).float().cuda(), torch.tensor([[1]]).float().cuda())
 from thop import profile
 flops, params = profile(model, inputs=(input, points), )
 print('Gflops:', flops/1000000000, 'params:', params)

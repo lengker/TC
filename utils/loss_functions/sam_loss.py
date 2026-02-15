@@ -212,12 +212,11 @@ class Mask_BCE_loss(nn.Module):
 def get_criterion(modelname='SAM', opt=None):
     device = torch.device(opt.device)
     pos_weight = torch.ones([1]).cuda(device=device)*2
-    if modelname == "SAMed":
-        criterion = DC_and_BCE_loss(classes=opt.classes)
-    elif modelname == "MSA":
-        criterion = Mask_BCE_loss(pos_weight=pos_weight)
-    elif modelname == "XMemSAM" or modelname == "MemSAM":
-        criterion = Mask_DC_and_BCE_lossV2(pos_weight=pos_weight)
+    if modelname == "SAM":
+        criterion = Mask_DC_and_BCE_loss(pos_weight=pos_weight)
+    elif modelname == "TC-SAM":
+        from .tc_sam_loss import TCSAMLoss
+        criterion = TCSAMLoss(lambda_cyc=1.0, lambda_mem=1.0, pos_weight=pos_weight)
     else:
         criterion = Mask_DC_and_BCE_loss(pos_weight=pos_weight)
     return criterion

@@ -1,14 +1,10 @@
 import os
 # os.environ["CUDA_VISIBLE_DEVICES"] = '0'
 import argparse
-from pickle import FALSE, TRUE
-from statistics import mode
-from tkinter import image_names
 from easydict import EasyDict
 import torch
 import torchvision
 from torch import nn
-from torch.autograd import Variable
 from torch.utils.data import DataLoader
 import torch.optim as optim
 import numpy as np
@@ -17,15 +13,10 @@ from torch.utils.tensorboard import SummaryWriter
 import time
 import random
 from utils.config import get_config
-from utils.evaluation import get_eval
-from importlib import import_module
+from utils.evaluate import get_eval
 
-from torch.nn.modules.loss import CrossEntropyLoss
-from monai.losses import DiceCELoss
-from einops import rearrange
 from models.model_dict import get_model
-from utils.data_us import EchoVideoDataset, JointTransform3D
-from utils.data_us import JointTransform2D, EchoDataset
+from utils.dataset import SAMDataset, JointTransform2D
 from utils.loss_functions.sam_loss import get_criterion
 from utils.generate_prompts import get_click_prompt
 
@@ -35,47 +26,26 @@ def main():
     #  ============================================================================= parameters setting ====================================================================================
 
     parser = argparse.ArgumentParser(description='Networks')
-    parser.add_argument('--modelname', default='XMemSAM', type=str, help='type of model, e.g., SAM, SAMFull, MedSAM, MSA, SAMed, SAMUS...')
-    parser.add_argument('--encoder_input_size', type=int, default=256, help='the image size of the encoder input, 1024 in SAM and MSA, 512 in SAMed, 256 in SAMUS')
-    parser.add_argument('--low_image_size', type=int, default=256, help='the image embedding size, 256 in SAM and MSA, 128 in SAMed and SAMUS')
-    parser.add_argument('--task', default='CAMUS_Video_Full', help='task or dataset name: CAMUS_Video_Full or EchoNet_Video')
+    parser.add_argument('--modelname', default='SAM', type=str, help='type of model: SAM')
+    parser.add_argument('--encoder_input_size', type=int, default=1024, help='the image size of the encoder input, 1024 in SAM')
+    parser.add_argument('--low_image_size', type=int, default=256, help='the image embedding size, 256 in SAM')
+    parser.add_argument('--task', default='default', help='task or dataset name')
     parser.add_argument('--vit_name', type=str, default='vit_b', help='select the vit model for the image encoder of sam')
     parser.add_argument('--sam_ckpt', type=str, default='checkpoints/sam_vit_b_01ec64.pth', help='Pretrained checkpoint of SAM')
-    parser.add_argument('--batch_size', type=int, default=1, help='batch_size per gpu') # SAMed is 12 bs with 2n_gpu and lr is 0.005
+    parser.add_argument('--batch_size', type=int, default=1, help='batch_size per gpu')
     parser.add_argument('--n_gpu', type=int, default=1, help='total gpu')
-    parser.add_argument('--base_lr', type=float, default=0.0001, help='segmentation network learning rate, 0.005 for SAMed, 0.0001 for MSA') #0.0006
+    parser.add_argument('--base_lr', type=float, default=0.0001, help='segmentation network learning rate')
     parser.add_argument('--warmup', action="store_true", help='If activated, warp up the learning from a lower lr to the base_lr') 
     parser.add_argument('--warmup_period', type=int, default=250, help='Warp up iterations, only valid whrn warmup is activated')
     parser.add_argument('--keep_log', action="store_true", help='keep the loss&lr&dice during training or not')
-    parser.add_argument('--frame_length', type=int, default=10)
-    parser.add_argument('--point_numbers', type=int, default=1)
-    parser.add_argument('--enable_memory', action="store_true")
-    parser.add_argument('--semi', action="store_true")
-    parser.add_argument('--reinforce', action="store_true")
-    parser.add_argument('--disable_point_prompt', action="store_true")
+    parser.add_argument('--point_numbers', type=int, default=1, help='number of point prompts')
+    parser.add_argument('--disable_point_prompt', action="store_true", help='disable point prompt')
     args = parser.parse_args()
     print(args)
 
     # ==================================================parameters setting==================================================
 
-    # override_args = EasyDict(base_lr=0.0001,
-    #                     batch_size=1,
-    #                     encoder_input_size=256,
-    #                     keep_log=True,
-    #                     low_image_size=256,
-    #                     frame_length=10,
-    #                     modelname='XMemSAM',
-    #                     n_gpu=1,
-    #                     sam_ckpt='checkpoints/sam_vit_b_01ec64.pth',
-    #                     task='CAMUS_Video_Full',
-    #                     vit_name='vit_b',
-    #                     enable_memory=True,
-    #                     enable_point_prompt=True,
-    #                     point_numbers=1,
-    #                     warmup=False,
-    #                     warmup_period=250)
     opt = get_config(args.task)
-    opt.semi = args.semi
 
     device = torch.device(opt.device)
     if args.keep_log:
@@ -103,12 +73,14 @@ def main():
     model = get_model(args.modelname, args=args, opt=opt)
     opt.batch_size = args.batch_size * args.n_gpu
 
-    tf_train = JointTransform3D(img_size=args.encoder_input_size, low_img_size=args.low_image_size, ori_size=opt.img_size, crop=opt.crop, p_flip=0.0, p_rota=0.5, p_scale=0.5, p_gaussn=0.0,
-                                p_contr=0.5, p_gama=0.5, p_distor=0.0, color_jitter_params=None, long_mask=True)  # image reprocessing
-    tf_val = JointTransform3D(img_size=args.encoder_input_size, low_img_size=args.low_image_size, ori_size=opt.img_size, crop=opt.crop, p_flip=0, color_jitter_params=None, long_mask=True)
-    # tf_train, tf_val = None, None
-    train_dataset = EchoVideoDataset(opt.data_path, opt.train_split, tf_train, img_size=args.encoder_input_size,frame_length=args.frame_length, point_numbers=args.point_numbers, disable_point_prompt=args.disable_point_prompt)
-    val_dataset = EchoVideoDataset(opt.data_path, opt.val_split, tf_val, img_size=args.encoder_input_size,frame_length=args.frame_length, point_numbers=args.point_numbers, disable_point_prompt=args.disable_point_prompt)  # return image, mask, and filename
+    tf_train = JointTransform2D(img_size=args.encoder_input_size, crop=opt.crop, p_flip=0.0, p_rota=0.5, p_scale=0.5,
+                                p_contr=0.5, p_gama=0.5, color_jitter_params=None, long_mask=True)
+    tf_val = JointTransform2D(img_size=args.encoder_input_size, crop=opt.crop, p_flip=0, color_jitter_params=None, long_mask=True)
+    
+    train_dataset = SAMDataset(opt.data_path, opt.train_split, tf_train, img_size=args.encoder_input_size, 
+                               prompt='click' if not args.disable_point_prompt else None, class_id=1)
+    val_dataset = SAMDataset(opt.data_path, opt.val_split, tf_val, img_size=args.encoder_input_size,
+                             prompt='click' if not args.disable_point_prompt else None, class_id=1)
     trainloader = DataLoader(train_dataset, batch_size=opt.batch_size, shuffle=True, num_workers=8, pin_memory=True)
     valloader = DataLoader(val_dataset, batch_size=opt.batch_size, shuffle=False, num_workers=8, pin_memory=True)
 
@@ -149,24 +121,18 @@ def main():
         for batch_idx, (datapack) in enumerate(trainloader):
             imgs = datapack['image'].to(dtype = torch.float32, device=opt.device)
             masks = datapack['label'].to(dtype = torch.float32, device=opt.device)
+            # Get point prompt
             if args.disable_point_prompt:
-                # pt[0]: b t point_num 2
-                # pt[1]: t point_num
                 pt = None
             else:
-                pt = get_click_prompt(datapack, opt) 
-            # video to image
-            # b, t, c, h, w = imgs.shape
+                pt = get_click_prompt(datapack, opt)
+            
             # -------------------------------------------------------- forward --------------------------------------------------------
             pred = model(imgs, pt, None)
-            # if masks.shape[1] == 10:
-            #     masks = masks[:,[0,-1]]
-            # semi supervised
-            if opt.semi:
-                train_loss = criterion(pred[:,[0,-1],0,:,:], masks[:,[0,-1]])
-            # full supervised
-            else:
-                train_loss = criterion(pred[:,:,0], masks)
+            # pred is a dict with 'low_res_logits' key, shape: (B, 1, H, W)
+            # masks shape: (B, H, W) -> (B, 1, H, W) for loss calculation
+            masks = masks.unsqueeze(1)  # Add channel dimension: (B, H, W) -> (B, 1, H, W)
+            train_loss = criterion(pred, masks)
             # -------------------------------------------------------- backward -------------------------------------------------------
             optimizer.zero_grad()
             train_loss.backward()

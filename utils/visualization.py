@@ -6,7 +6,7 @@ import numpy as np
 import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
-from utils.imgname import read_img_name
+# from utils.imgname import read_img_name  # Removed - not needed
 import seaborn as sns
 from utils.tools import draw_sem_seg_by_cv2_sum
 
